@@ -89,26 +89,26 @@ jobs:
             echo "✔ $b（$t.dts 有 mtd-layout，多分区配置就位）"
           done
           # 512M 专用：校验 dts 布局集合 = default/112m/256m/512m
+          # 关键：必须检查 label 确实位于 mtd-layout 节点内。
+          # 曾出过 layout@3 被误放进 gpio-keys、全文件 grep 仍能通过、但 Web UI 看不到 512m 布局的事故。
+          mtd_layout_block() { awk '/^\tmtd-layout \{/{f=1} f{print} f && /^\t\};/{exit}' "$1"; }
           for t in mt7981-cmcc-rax3000m mt7981-cmcc-xr30; do
             d="$DTS/$t-512m.dts"
             test -f "$d" || { echo "::error::缺少 dts $d"; exit 1; }
-            grep -q "label = \"default\";" "$d" \
-              || { echo "::error::$d 缺少 default 布局"; exit 1; }
-            grep -q "label = \"112m\";" "$d" \
-              || { echo "::error::$d 缺少 112m 布局"; exit 1; }
-            grep -q "label = \"256m\";" "$d" \
-              || { echo "::error::$d 缺少 256m 布局"; exit 1; }
-            grep -q "label = \"512m\";" "$d" \
-              || { echo "::error::$d 缺少 512m 布局"; exit 1; }
-            if grep -q "label = \"490m\";" "$d"; then
+            block=$(mtd_layout_block "$d")
+            for lbl in default 112m 256m 512m; do
+              echo "$block" | grep -q "label = \"$lbl\";" \
+                || { echo "::error::$d 的 mtd-layout 缺少 $lbl 布局（检查布局节点是否被误放进 gpio-keys 等其它节点）"; exit 1; }
+            done
+            if echo "$block" | grep -q "label = \"490m\";"; then
               echo "::error::$d 不应出现 490m 布局"; exit 1
             fi
-            echo "OK   $d 布局: default/112m/256m/512m"
+            echo "OK   $d mtd-layout 内布局: default/112m/256m/512m"
           done
           echo "================= 各机型 layout 一览 ================="
           for t in mt7981-cmcc-rax3000m mt7981-cmcc-xr30; do
             echo "--- $t"
-            awk '/mtd-layout \{/,/^\t\};/' "$DTS/$t.dts" | grep -E 'label =|mtdparts =' || true
+            mtd_layout_block "$DTS/$t.dts" | grep -E 'label =|mtdparts =' || true
           done
 
       - name: 安装编译依赖

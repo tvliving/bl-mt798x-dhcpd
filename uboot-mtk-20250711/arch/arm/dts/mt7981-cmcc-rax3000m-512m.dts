@@ -42,7 +42,15 @@
 			// 硬改 256M spi-nand：ubi 250.5MiB（0xFA80000）
 			mtdids = "nmbm0=nmbm0";
 			mtdparts = "nmbm0:1024k(bl2),512k(u-boot-env),2048k(factory),2048k(fip),256512k(ubi)";
-		};	};
+		};
+
+		layout@3 {
+			label = "512m";
+			// 硬改 512M spi-nand：前缀 5632k 之后 ubi 490MiB（501760k）
+			mtdids = "nmbm0=nmbm0";
+			mtdparts = "nmbm0:1024k(bl2),512k(u-boot-env),2048k(factory),2048k(fip),490m(ubi)";
+		};
+	};
 
 	gpio-keys {
 		compatible = "gpio-keys";
@@ -51,13 +59,6 @@
 			label = "reset";
 			linux,code = <KEY_RESTART>;
 			gpios = <&pio 1 GPIO_ACTIVE_LOW>;
-		};
-
-		layout@3 {
-			label = "512m";
-			// 硬改 512M spi-nand：前缀 5632k 之后 ubi 490MiB（501760k）
-			mtdids = "nmbm0=nmbm0";
-			mtdparts = "nmbm0:1024k(bl2),512k(u-boot-env),2048k(factory),2048k(fip),490m(ubi)";
 		};
 
 		mesh-button {
