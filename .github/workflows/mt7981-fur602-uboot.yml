@@ -172,7 +172,7 @@ jobs:
             echo "> WiFi 若异常，先确认 Factory 分区 0x24/0x2a 处 MAC 合法。"
             echo ""
             echo "> 刷写方式：FIP 用 U-Boot Web 或 tftp 写入 fip 分区；BL2 只在救砖/重写引导时刷。"
-            echo "> 切换布局：U-Boot 命令行 `setenv mtd_layout expand(114m)` 后 `saveenv; reset`，或在 Web UI 里选。"
+            echo '> 切换布局：U-Boot 命令行 setenv mtd_layout "expand(114m)" 后 saveenv; reset，或在 Web UI 里选。'
             echo ""
             echo "### 文件列表"
             echo "| 文件 | 大小 |"
