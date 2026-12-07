@@ -1,0 +1,185 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# HONOR FUR-602 / FUR-603（MT7981B, 128M SPI-NAND NMBM）U-Boot(FIP) + BL2 构建
+#
+# board 名 honor_fur-602，与 configs/mt7981_honor_fur-602_multi_layout_defconfig 一致。
+# dts（mt7981-honor_fur-602.dts）三套 mtd-layout（Web UI 里可选）：
+#   default       原厂 64MiB UBI + 50M foxfs（ubi 65536k）
+#   112m          ubi 114688k（112MiB）
+#   expand(114m)  ubi 116736k（114MiB）—— 刷 OpenWrt/iStoreOS 114m 固件用这套
+#
+# 刷机前提：必须先刷 hanwckf/bl-mt798x 的 mt7981_honor_fur-602 U-Boot，
+#          且在 Web UI 里把 mtd_layout 选成 expand(114m)，默认 64MiB 布局刷 114m 固件会起不来。
+#
+# 只手动触发（workflow_dispatch），不做 push/schedule 自动跑。
+name: MT7981 HONOR FUR-602 U-Boot + BL2
+
+on:
+  workflow_dispatch:
+    inputs:
+      make_release:
+        description: '构建完成后发布 Release（FIP + BL2）'
+        type: boolean
+        default: true
+      variant:
+        description: '构建变体（改分区请保持 default）'
+        type: choice
+        default: default
+        options:
+          - default
+          - openwrt
+          - ubi
+      fip_version:
+        description: 'ATF/FIP 版本（默认 SP2）'
+        type: choice
+        default: SP2
+        options:
+          - SP2
+          - '2025'
+          - SP1
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mt7981-fur602-uboot
+  cancel-in-progress: false
+
+env:
+  TZ: Asia/Shanghai
+  SOC: mt7981
+  MULTI_LAYOUT: '1'
+  FIXED_MTDPARTS: '1'
+  COPY_BL2: '1'
+  # 关键：现有 CMCC workflow 定义了 fip_version 却没传给 build.sh，实际永远编译 2025。
+  # 这里在 job 级把 inputs.fip_version 显式映射到 build.sh 认的 VERSION。
+  VERSION: ${{ inputs.fip_version || 'SP2' }}
+  VARIANT: ${{ inputs.variant || 'default' }}
+
+jobs:
+  build:
+    name: 🏗️ HONOR FUR-602 U-Boot + BL2 (${{ inputs.fip_version || 'SP2' }})
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: 校验 FUR-602 布局（default / 112m / expand(114m)）
+        run: |
+          set -e
+          echo "================= 最新提交 ================="
+          git log -1 --format="commit: %H  date: %ci"
+          echo "VERSION=$VERSION VARIANT=$VARIANT SOC=$SOC MULTI_LAYOUT=$MULTI_LAYOUT"
+          DTS=uboot-mtk-20250711/arch/arm/dts
+          CFG=uboot-mtk-20250711/configs
+          B=honor_fur-602
+          T=mt7981-honor_fur-602
+          test -f "$CFG/${SOC}_${B}_multi_layout_defconfig" \
+            || { echo "::error::缺少 ${SOC}_${B}_multi_layout_defconfig"; exit 1; }
+          grep -q '^CONFIG_MEDIATEK_MULTI_MTD_LAYOUT=y$' "$CFG/${SOC}_${B}_multi_layout_defconfig" \
+            || { echo "::error::$B 的多分区配置没开 CONFIG_MEDIATEK_MULTI_MTD_LAYOUT"; exit 1; }
+          test -f "$DTS/$T.dts" || { echo "::error::缺少 dts $T.dts"; exit 1; }
+          grep -q 'mtd-layout' "$DTS/$T.dts" \
+            || { echo "::error::$T.dts 里没有 mtd-layout"; exit 1; }
+          # 必须检查 label 确实位于 mtd-layout 节点内
+          mtd_layout_block() { awk '/^\tmtd-layout \{/{f=1} f{print} f && /^\t\};/{exit}' "$1"; }
+          block=$(mtd_layout_block "$DTS/$T.dts")
+          for lbl in default 112m "expand(114m)"; do
+            echo "$block" | grep -Fq "label = \"$lbl\";" \
+              || { echo "::error::$T.dts 的 mtd-layout 缺少 $lbl 布局"; exit 1; }
+          done
+          # expand(114m) 必须是 114MiB UBI（116736k）
+          echo "$block" | grep -q '116736k(ubi)' \
+            || { echo "::error::expand(114m) 布局缺少 116736k(ubi)，分区可能被改坏了"; exit 1; }
+          echo "OK   $T.dts mtd-layout 内含 default / 112m / expand(114m)"
+          echo "================= 各布局 mtdparts ================="
+          mtd_layout_block "$DTS/$T.dts" | grep -E 'label =|mtdparts =' || true
+
+      - name: 安装编译依赖
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo -E apt-get -qq update
+          sudo -E apt-get -qq install $(cat depends/ubuntu-22.04)
+          sudo -E apt-get -qq install rename tar
+          sudo -E apt-get -qq autoremove --purge >/dev/null 2>&1 || true
+          sudo -E apt-get -qq clean
+          arm-linux-gnueabi-gcc --version | head -1
+          aarch64-linux-gnu-gcc --version | head -1
+          dtc --version
+
+      - name: 构建 FUR-602（FIP + BL2）
+        run: |
+          bash .github/scripts/build-multi-layout.sh "honor_fur-602"
+
+      - name: 按机型命名产物
+        run: |
+          set -e
+          mkdir -p pkg
+          for f in out/*; do
+            [ -f "$f" ] || continue
+            b=$(basename "$f")
+            case "$b" in
+              sha256sums.txt) continue ;;
+            esac
+            cp -f "$f" "pkg/fur602-$b"
+          done
+          ls -lh pkg
+          ( cd pkg && sha256sum ./* > sha256sums.txt )
+
+      - name: 上传编译日志（失败时）
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs-mt7981-fur602
+          path: build-*.log
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: mt7981-fur602-uboot-bl2
+          path: pkg/
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: 发布 Release
+        if: ${{ inputs.make_release == true }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -e
+          TAG="mt7981-fur602-uboot-${VERSION}-$(TZ=Asia/Shanghai date +%Y%m%d)"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            TAG="${TAG}-r${GITHUB_RUN_NUMBER}"
+            echo "::warning::同名 release 已存在，本次用 $TAG"
+          fi
+          {
+            echo "### HONOR FUR-602 / FUR-603 U-Boot(FIP) + BL2（${VERSION}）"
+            echo "- 机型：HONOR FUR-602 / FUR-603（MT7981B, 128M SPI-NAND NMBM）"
+            echo "- 多分区：FIP 内含 **default / 112m / expand(114m)** 三套布局，Web UI 里可选"
+            echo "- 目标布局：刷 114m 固件必须选 **expand(114m)**（ubi 116736k = 114MiB）"
+            echo "- ATF/FIP 版本：${VERSION}；变体：${VARIANT}；提交：${{ github.sha }}"
+            echo ""
+            echo "> ⚠️ **刷机前提（必读）**：U-Boot 必须是 hanwckf/bl-mt798x 的 **mt7981_honor_fur-602**，"
+            echo "> 且 mtd 布局必须选 **expand(114m)**；默认 64MiB UBI 布局刷了会起不来。"
+            echo "> WiFi 若异常，先确认 Factory 分区 0x24/0x2a 处 MAC 合法。"
+            echo ""
+            echo "> 刷写方式：FIP 用 U-Boot Web 或 tftp 写入 fip 分区；BL2 只在救砖/重写引导时刷。"
+            echo "> 切换布局：U-Boot 命令行 `setenv mtd_layout expand(114m)` 后 `saveenv; reset`，或在 Web UI 里选。"
+            echo ""
+            echo "### 文件列表"
+            echo "| 文件 | 大小 |"
+            echo "|---|---|"
+            ls -lh pkg | tail -n +2 | awk '{printf "| %s | %s |\n", $9, $5}'
+          } > notes.md
+          gh release create "$TAG" pkg/* \
+            --title "HONOR FUR-602 U-Boot + BL2 (${VERSION}, $(TZ=Asia/Shanghai date +%Y-%m-%d))" \
+            --notes-file notes.md
+          echo ">>> 已发布 $TAG"
