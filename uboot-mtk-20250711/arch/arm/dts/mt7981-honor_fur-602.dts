@@ -30,8 +30,15 @@
 		};
 
 		layout@1 {
+			label = "112m";
+			// 112M 大分区：ubi 112MiB（114688k）
+			mtdids = "nmbm0=nmbm0";
+			mtdparts = "nmbm0:1024k(bl2),512k(u-boot-env),1920k(factory),128k(Trace),2048k(fip),114688k(ubi)";
+		};
+
+		layout@2 {
 			label = "expand(114m)";
-			// mtd layout for 114m ubi firmware
+			// 114M 拓展分区：ubi 114MiB（116736k），可刷 OpenWrt/iStoreOS 114m 固件
 			mtdids = "nmbm0=nmbm0";
 			mtdparts = "nmbm0:1024k(bl2),512k(u-boot-env),1920k(factory),128k(Trace),2048k(fip),116736k(ubi)";
 		};
